@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultRule, eligible, finishGame, lineup, lockGroup, pausePlayer, replacePlayer, startGame, validCustomRule, validTeams, type Player, type Rule, type Session } from './domain';
+import { defaultRule, eligible, finishGame, lineup, lockGroup, pausePlayer, queueCustomGroup, replacePlayer, startAvailableGames, startGame, upcomingGroups, validCustomRule, validTeams, type Player, type Rule, type Session } from './domain';
 
 const rule: Rule = { ...defaultRule, mode: 'custom', ranges: [{min: 2, max: 2.5}, {min: 3, max: 3.5}] };
 function setup(): Session {
@@ -72,6 +72,74 @@ describe('custom next groups',()=>{
   expect(cancelled.players.filter(p=>['p9','p10','p11','p12'].includes(p.id)).map(p=>({id:p.id,queued:p.queued,games:p.games,status:p.status}))).toEqual(before);
   expect(cancelCustomGroup(cancelled,groupId)).toBe(cancelled);
  });
+ it('fills a paused custom slot from the queue without taking either published preview',()=>{
+  const original=startGame(queueSession(18),'c1');
+  const reserved=queueCustomGroup(original,['p13','p14','p15','p16']);
+  const previews=upcomingGroups(reserved);
+  const paused=pausePlayer(reserved,'p16');
+  let result=startAvailableGames(paused);
+  expect(result.customGroups![0]).toEqual({...reserved.customGroups![0],players:['p13','p14','p15','p17']});
+  expect(upcomingGroups(result)).toEqual(previews);
+  expect(result.players).toEqual(paused.players);
+  expect(paused.customGroups![0].players).toContain('p16');
+  for(const preview of previews){
+   result=startAvailableGames(finishGame(result,'c1'));
+   expect(result.courts[0].game?.teams.flat().sort()).toEqual(preview.teams.flat().sort());
+  }
+  result=startAvailableGames(finishGame(result,'c1'));
+  expect(result.courts[0].game?.teams.flat().sort()).toEqual(['p13','p14','p15','p17']);
+  expect(result.players.find(p=>p.id==='p16')?.status).toBe('paused');
+ });
+
+ it('skips earlier substitutes that fail court, team, or partnership rules',()=>{
+  let s=queueCustomGroup(queueSession(16),['p9','p10','p11','p12']);
+  // The first eight players are already on court or unavailable. This custom group is due.
+  s.players.slice(0,8).forEach(p=>p.status='paused');
+  s.customGroups![0].previewsAhead=0;
+  s.courts[0].override={...defaultRule,mode:'mixed'};
+  for(const id of ['p9','p13','p14','p15','p16'])s.players.find(p=>p.id===id)!.rating=2.5;
+  s.players.find(p=>p.id==='p13')!.roster='other';
+  s.players.find(p=>p.id==='p14')!.pair='p13';
+  s.players.find(p=>p.id==='p13')!.pair='p14';
+  s.players.find(p=>p.id==='p15')!.rating=4; // Wrong band for the remaining trio.
+  s=startAvailableGames(pausePlayer(s,'p12'));
+  expect(s.courts[0].game?.teams.flat().sort()).toEqual(['p10','p11','p16','p9']);
+ });
+
+ it('leaves the reservation in place if no substitute is free and retries after the previews start',()=>{
+  let s=startGame(queueSession(16),'c1');
+  s=queueCustomGroup(s,['p13','p14','p15','p16']);
+  s=pausePlayer(s,'p16');
+  expect(startAvailableGames(s)).toBe(s);
+  s=startAvailableGames(finishGame(s,'c1'));
+  expect(s.customGroups![0].previewsAhead).toBe(1);
+  s=startAvailableGames(finishGame(s,'c1'));
+  expect(s.customGroups![0].previewsAhead).toBe(0);
+  s=startAvailableGames(finishGame(s,'c1'));
+  expect(s.courts[0].game?.teams.flat()).toEqual(expect.arrayContaining(['p13','p14','p15','p1']));
+ });
+
+ it('does not break a locked pair or an explicitly locked group',()=>{
+  const ids=['p9','p10','p11','p12'];
+  for(const locking of ['pair','group']){
+   let s=queueCustomGroup(queueSession(16),ids);
+   if(locking==='pair'){
+    s.players.find(p=>p.id==='p9')!.pair='p12';
+    s.players.find(p=>p.id==='p12')!.pair='p9';
+   }else s=lockGroup(s,ids);
+   s=startAvailableGames(pausePlayer(s,'p12'));
+   expect(s.customGroups![0].players).toEqual(ids);
+  }
+ });
+
+ it('does not take a player reserved by a different custom group',()=>{
+  let s=startGame(queueSession(22),'c1');
+  s=queueCustomGroup(s,['p13','p14','p15','p16']);
+  s=queueCustomGroup(s,['p17','p18','p19','p20']);
+  s=startAvailableGames(pausePlayer(s,'p16'));
+  expect(s.customGroups!.map(g=>g.players)).toEqual([['p13','p14','p15','p21'],['p17','p18','p19','p20']]);
+ });
+
  it('waits for a compatible court instead of breaking roster restrictions',async()=>{
   const {queueCustomGroup,startGame}=await import('./domain');let s=queueCustomGroup(queueSession(),['p9','p10','p11','p12']);s.courts[0].rosterMode='only';s.players.filter(p=>['p1','p2','p3','p4'].includes(p.id)).forEach(p=>p.roster='c1');s.customGroups![0].previewsAhead=0;
   const started=startGame(s,'c1');expect(started.courts[0].game!.teams.flat()).not.toEqual(expect.arrayContaining(['p9']));expect(started.customGroups?.[0].players).toEqual(['p9','p10','p11','p12']);
