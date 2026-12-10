@@ -116,9 +116,46 @@ export function startGame(s:Session,courtId:string,expected?:Game['teams']):Sess
  if(isCustom) next.customGroups=next.customGroups!.slice(1); else if(next.customGroups?.length) next.customGroups=next.customGroups.map(g=>({...g,previewsAhead:Math.max(0,g.previewsAhead-1)}));
  c.game={teams,started:Date.now()};return next;
 }
+// Yield in queue order so an earlier compatible replacement wins without building every lineup.
+function* queuedChoices(players:Player[], count:number, start=0):Generator<Player[]> {
+ if(count===0){yield [];return;}
+ for(let i=start;i<=players.length-count;i++){
+  for(const rest of queuedChoices(players,count-1,i+1))yield [players[i],...rest];
+ }
+}
+
+function refillPausedCustomGroups(s:Session):Session {
+ let next=s;
+ for(const group of s.customGroups??[]){
+  const members=group.players.map(id=>next.players.find(p=>p.id===id));
+  if(members.some(p=>!p||(p.status!=='waiting'&&p.status!=='paused')))continue;
+  const paused=members.filter(p=>p?.status==='paused');
+  if(!paused.length)continue;
+  // A pause is not a request to undo a locked pair or a locked group.
+  if(paused.some(p=>p?.pair||(next.lockedGroups??[]).some(locked=>locked.includes(p!.id))))continue;
+  const remaining=members.filter((p):p is Player=>p?.status==='waiting');
+  const reserved=customReservations(next);
+  const ahead=new Set(upcomingGroups(next,group.previewsAhead).flatMap(preview=>preview.teams.flat()));
+  const courts=next.courts.filter(c=>remaining.every(p=>eligible(p,c,c.override??next.rule)));
+  const candidates=next.players.filter(p=>!reserved.has(p.id)&&!ahead.has(p.id)&&
+    courts.some(c=>eligible(p,c,c.override??next.rule))).sort((a,b)=>a.queued-b.queued);
+  for(const replacements of queuedChoices(candidates,paused.length)){
+   const lineup=[...remaining,...replacements];
+   const ids=new Set(lineup.map(p=>p.id));
+   if((next.lockedGroups??[]).some(locked=>locked.some(id=>ids.has(id))&&!locked.every(id=>ids.has(id))))continue;
+   if(!courts.some(c=>lineup.every(p=>eligible(p,c,c.override??next.rule))&&validTeams(lineup,c.override??next.rule).length))continue;
+   let index=0;
+   const players=members.map(p=>p?.status==='paused'?replacements[index++].id:p!.id);
+   next={...next,customGroups:next.customGroups!.map(g=>g.id===group.id?{...g,players}:g)};
+   break;
+  }
+ }
+ return next;
+}
+
 export function startAvailableGames(s:Session):Session {
  if(!s.live)return s;
- let next=s;
+ let next=refillPausedCustomGroups(s);
  for(const court of s.courts) next=startGame(next,court.id);
  return next;
 }
