@@ -43,3 +43,7 @@
 [data-slot="badge"].pill{height:auto;border:0}
 
 .empty-state > svg{display:block;margin-inline:auto}
+
+/* Keep substitution controls small visually, but easy to tap. */
+.team-player .player-name,.upcoming-player .player-name{min-width:0;overflow-wrap:anywhere}
+.team-player .substitute-trigger,.upcoming-player .substitute-trigger{flex:0 0 32px;width:32px;height:32px;margin-left:auto}
