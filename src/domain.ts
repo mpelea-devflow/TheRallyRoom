@@ -3,7 +3,7 @@ export type Rule = { mode: 'any' | 'same' | 'mixed' | 'new' | 'custom'; min: num
 export type Player = { id: string; name: string; rating: number | null; beginner: boolean; status: 'waiting' | 'playing' | 'paused' | 'left'; joined: number; queued: number; games: number; protected: boolean; roster: string | null; pair: string | null; past: string[]; partners: string[]; encounters?: string[]; partnerHistory?: string[] };
 export type Game = { teams: [[string,string],[string,string]]; started: number };
 export type Court = { id: string; name: string; override: Rule | null; rosterMode: 'open' | 'only' | 'plus'; game: Game | null };
-export type CustomGroup = { id:string; players:string[]; previewsAhead:number };
+export type CustomGroup = { id:string; players:string[]; previewsAhead:number; teams?:Game['teams'] };
 export type Session = { id: string; name: string; venue: string; live: boolean; clock: number; rule: Rule; players: Player[]; courts: Court[]; lockedGroups?: string[][]; customGroups?: CustomGroup[] };
 export const defaultRule: Rule = {mode:'any', min:2, max:5, split:3};
 export const newId = () => crypto.randomUUID();
@@ -73,7 +73,7 @@ function readyCustom(s:Session,c:Court,excluded:ReadonlySet<string>=new Set()):G
  const group=s.customGroups?.[0]; if(!group||group.previewsAhead>0||group.players.some(id=>excluded.has(id)))return null;
  const players=group.players.map(id=>s.players.find(p=>p.id===id)).filter((p):p is Player=>!!p);
  if(players.length!==4||players.some(p=>!eligible(p,c,c.override??s.rule)))return null;
- return balancedTeams(players,c.override??s.rule);
+ return group.teams?(exactTeamsAllowed(s,c,group.teams)?group.teams:null):balancedTeams(players,c.override??s.rule);
 }
 export function canQueueCustomGroup(s:Session,ids:string[]):boolean {
  if(ids.length!==4||new Set(ids).size!==4||ids.some(id=>(s.customGroups??[]).some(g=>g.players.includes(id))))return false;
@@ -127,6 +127,7 @@ function* queuedChoices(players:Player[], count:number, start=0):Generator<Playe
 function refillPausedCustomGroups(s:Session):Session {
  let next=s;
  for(const group of s.customGroups??[]){
+  if(group.teams)continue;
   const members=group.players.map(id=>next.players.find(p=>p.id===id));
   if(members.some(p=>!p||(p.status!=='waiting'&&p.status!=='paused')))continue;
   const paused=members.filter(p=>p?.status==='paused');
@@ -155,7 +156,9 @@ function refillPausedCustomGroups(s:Session):Session {
 
 export function startAvailableGames(s:Session):Session {
  if(!s.live)return s;
- let next=refillPausedCustomGroups(s);
+ // Edited previews are reservations, not blockers if later changes invalidate them.
+ const valid=s.customGroups?.filter(g=>!g.teams||s.courts.some(c=>exactTeamsAllowed(s,c,g.teams!)));
+ let next=refillPausedCustomGroups(valid&&valid.length!==s.customGroups?.length?{...s,customGroups:valid}:s);
  for(const court of s.courts) next=startGame(next,court.id);
  return next;
 }
@@ -188,7 +191,9 @@ export function upcomingGroups(s:Session, limit=2):UpcomingGroup[] {
    const game=started.courts[0].game;
    if(!game)continue;
    results.push({courtId:court.id,teams:game.teams});
-   simulation={...simulation,players:started.players};
+   const planned=simulation.customGroups?.[0];
+   const consumed=planned?.teams&&planned.players.every(id=>game.teams.flat().includes(id));
+   simulation={...simulation,players:started.players,customGroups:consumed?simulation.customGroups!.slice(1):simulation.customGroups};
    found=true;
   }
   if(!found)break;
@@ -212,11 +217,79 @@ export function pausePlayer(s:Session,id:string):Session {
  // An interrupted game keeps the vacancy until a host selects a valid replacement.
  return next;
 }
+export function resumePlayer(s:Session,id:string):Session {
+ const player=s.players.find(p=>p.id===id);
+ if(!s.live||player?.status!=='paused')return s;
+ const next=structuredClone(s), resumed=next.players.find(p=>p.id===id)!;
+ // An on-court vacancy can be filled by its original player, without a second assignment.
+ if(next.courts.some(c=>c.game?.teams.flat().includes(id))){resumed.status='playing';return next;}
+ const waiting=next.players.filter(p=>p.status==='waiting').sort((a,b)=>a.queued-b.queued);
+ let after=waiting.length-1;
+ while(after>=0&&resumed.joined<waiting[after].joined&&resumed.games<=waiting[after].games)after--;
+ resumed.status='waiting';
+ waiting.splice(after+1,0,resumed);
+ waiting.forEach(p=>{p.queued=++next.clock;});
+ return next;
+}
+
+function exactTeamsAllowed(s:Session,c:Court,teams:Game['teams'],active=false):boolean {
+ const rule=c.override??s.rule, ids=teams.flat(), group=ids.map(id=>s.players.find(p=>p.id===id));
+ if(group.some(p=>!p||(!active&&!eligible(p,c,rule))))return false;
+ if((s.lockedGroups??[]).some(lock=>lock.some(id=>ids.includes(id))&&!lock.every(id=>ids.includes(id))))return false;
+ return validTeams(group as Player[],rule).some(option=>option.every((team,i)=>team.every(p=>teams[i].includes(p.id))));
+}
+const swapSlot=(teams:Game['teams'],oldId:string,newId:string)=>teams.map(team=>team.map(id=>id===oldId?newId:id)) as Game['teams'];
+export type SubstituteTarget =
+ | {kind:'active';courtId:string;started:number;oldId:string}
+ | {kind:'upcoming';index:number;courtId:string;teams:Game['teams'];oldId:string};
+
+function substitutionLineup(s:Session,target:SubstituteTarget){
+ if(!s.live)return;
+ const court=s.courts.find(c=>c.id===target.courtId);
+ if(!court)return;
+ const previews=target.kind==='upcoming'?upcomingGroups(s):[];
+ const shown=target.kind==='upcoming'?previews[target.index]:undefined;
+ const teams=target.kind==='active'?(court.game?.started===target.started?court.game.teams:null):
+   (shown?.courtId===target.courtId&&JSON.stringify(shown.teams)===JSON.stringify(target.teams)?shown.teams:null);
+ if(!teams?.flat().includes(target.oldId))return;
+ return {court,teams,previews};
+}
+export function substituteCandidates(s:Session,target:SubstituteTarget):Player[] {
+ const lineup=substitutionLineup(s,target);if(!lineup)return [];
+ const {court,teams,previews}=lineup;
+ const held=customReservations(s);
+ const unavailable=new Set([...teams.flat(),...held]);
+ if(target.kind==='upcoming')previews.slice(0,target.index).forEach(g=>g.teams.flat().forEach(id=>unavailable.add(id)));
+ return s.players.filter(p=>!unavailable.has(p.id)&&eligible(p,court,court.override??s.rule)&&
+   exactTeamsAllowed(s,court,swapSlot(teams,target.oldId,p.id),target.kind==='active')).sort((a,b)=>a.queued-b.queued);
+}
+export function substitutePlayer(s:Session,target:SubstituteTarget,replacementId?:string):Session {
+ const lineup=substitutionLineup(s,target);
+ const candidates=substituteCandidates(s,target);
+ const replacement=replacementId===undefined?candidates[0]:candidates.find(p=>p.id===replacementId);
+ if(!lineup||!replacement)return s;
+ const {teams,previews}=lineup;
+ if(target.kind==='active')return replacePlayer(pausePlayer(s,target.oldId),target.courtId,target.oldId,replacement.id);
+ const next=structuredClone(s), outgoing=next.players.find(p=>p.id===target.oldId)!;
+ outgoing.queued=++next.clock;outgoing.protected=false;
+ const prefix=previews.slice(0,target.index+1);
+ const groups=prefix.map((g,i)=>{
+   const lineup=i===target.index?swapSlot(g.teams,target.oldId,replacement.id):g.teams;
+   return {id:newId(),players:lineup.flat(),previewsAhead:0,teams:lineup};
+ });
+ const represented=new Set(prefix.flatMap(g=>g.teams.flat()));
+ next.customGroups=[...groups,...(next.customGroups??[]).filter(g=>!g.players.every(id=>represented.has(id)))];
+ return next;
+}
 export function replacePlayer(s:Session,courtId:string,oldId:string,newPlayerId:string):Session {
- const next=structuredClone(s),c=next.courts.find(x=>x.id===courtId),old=next.players.find(p=>p.id===oldId), replacement=next.players.find(p=>p.id===newPlayerId);
- if(!c?.game||!old||!replacement||old.status==='playing'||oldId===newPlayerId||!eligible(replacement,c,c.override??next.rule))return s;
- const ids=c.game.teams.flat().map(id=>id===oldId?newPlayerId:id); const group=ids.map(id=>next.players.find(p=>p.id===id)!);
- const valid=validTeams(group,c.override??next.rule).some(ts=>ts.every((t,i)=>t.every(p=>c.game!.teams[i].map(id=>id===oldId?newPlayerId:id).includes(p.id))));
- if(!valid)return s;
- c.game.teams=c.game.teams.map(t=>t.map(id=>id===oldId?newPlayerId:id)) as Game['teams'];replacement.status='playing';replacement.protected=false;return next;
+ const c=s.courts.find(x=>x.id===courtId),old=s.players.find(p=>p.id===oldId), replacement=s.players.find(p=>p.id===newPlayerId);
+ if(!s.live||!c?.game||!c.game.teams.flat().includes(oldId)||!old||!replacement||old.status==='playing'||oldId===newPlayerId||
+    customReservations(s).has(newPlayerId)||!eligible(replacement,c,c.override??s.rule))return s;
+ const teams=swapSlot(c.game.teams,oldId,newPlayerId);
+ if(!exactTeamsAllowed(s,c,teams,true))return s;
+ const next=structuredClone(s);
+ next.courts.find(x=>x.id===courtId)!.game!.teams=teams;
+ const incoming=next.players.find(p=>p.id===newPlayerId)!;
+ incoming.status='playing';incoming.protected=false;
+ return next;
 }

@@ -93,6 +93,10 @@ All four must be waiting and eligible for the same available court. Court rules,
 
 ## Pause, resume and replacement
 
+The host can use the **Replace** icon next to a player on a court or in **Upcoming Groups**. Choose **Use next eligible player** or pick a compatible waiting player manually. A live substitution pauses the outgoing player and credits the lineup that finishes. An upcoming substitution moves the outgoing player to the back without changing game counts, keeps preceding previews intact, and recalculates later previews. Reserved custom/edited groups, court eligibility and locks still restrict the choices.
+
+On resume, Rallyroom restores priority over later arrivals with equal or more games where it can do so without passing anyone with fewer games or changing the other players’ order. If the player’s original court still has their vacant slot, they return to that game instead of also joining the queue.
+
 Pausing a waiting player removes them from matchmaking. When a player on court is paused or removed, the app tries waiting eligible players in priority and queue order, keeping the existing teams and all court/pair rules valid. If nobody fits, the court displays a vacancy; the host can try an eligible replacement from court management after circumstances change. The court cannot finish until filled. A paused player's locked partnership is not silently broken; the host may need to unlock it before finding a replacement.
 
 ```text
@@ -101,13 +105,13 @@ Pause P2; P5 is valid: P1 + P5 vs P3 + P4
 On finish: P5 gains a game; P2 does not.
 ```
 
-A resumed player is placed at the back of the applicable queue, preserving their court assignment. A player removed from the session is no longer eligible. There is no separate no-show status. If no valid replacement exists, the existing game remains open until the host resolves the vacancy; there is no cancellation control yet.
+Resuming preserves the player’s court assignment. A player removed from the session is no longer eligible. There is no separate no-show status. If no valid replacement exists, the existing game remains open until the host resolves the vacancy; there is no cancellation control yet.
 
 ## Custom next groups
 
 Hosts can select four waiting players and add them as a custom group. A custom group does **not** replace the two visible upcoming-game previews. Those previews remain protected: players listed in either are unavailable in the custom-group picker and are labelled “already expected in an upcoming game.”
 
-The custom group is queued after those two previews. Its members are removed from normal automatic lineup selection **and from the eight-player fairness/protection window**, so they cannot make another waiting player look bypassed. Rallyroom balances its teams while retaining locked pairs, and it starts on the next compatible court after the two normal preview games have started. A custom group waits if no court satisfies its roster and eligibility rules. If a reserved player pauses, Rallyroom tries the earliest valid replacement from the waiting queue without taking players from the preceding previews or another custom group. A replacement must fit a compatible court and cannot break a locked pair or group. Without a valid replacement, the group stays queued and Rallyroom retries as the queue changes. If replaced, a paused player who resumes joins the normal queue at the back.
+The custom group is queued after those two previews. Its members are removed from normal automatic lineup selection **and from the eight-player fairness/protection window**, so they cannot make another waiting player look bypassed. Rallyroom balances its teams while retaining locked pairs, and it starts on the next compatible court after the two normal preview games have started. A custom group waits if no court satisfies its roster and eligibility rules. If a reserved player pauses, Rallyroom tries the earliest valid replacement from the waiting queue without taking players from the preceding previews or another custom group. A replacement must fit a compatible court and cannot break a locked pair or group. Without a valid replacement, the group stays queued and Rallyroom retries as the queue changes. A paused player who resumes returns to the normal queue with their arrival time and game count rechecked, whether they paused themselves or were substituted.
 
 After its game finishes, the group reservation clears and its players return to normal queue behavior.
 
