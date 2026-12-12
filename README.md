@@ -11,7 +11,7 @@ A mobile-first open-play session manager. Hosts create courts and rules without 
 
 Player devices must be able to reach the URL encoded in the QR code. A localhost URL works only on the same device; use a reachable local network address for local testing or a separately deployed URL when ready. The host and guests must use the same Supabase project. Deployment is deliberately separate.
 
-For an existing installation, apply [`supabase/ended-session-migration.sql`](supabase/ended-session-migration.sql) in the Supabase SQL editor. It lets old guest links show the ended-session page without exposing session details, and rejects updates to ended sessions. The earlier duplicate-name migration is still required if it has not been applied.
+For an existing installation, apply [`supabase/ended-session-migration.sql`](supabase/ended-session-migration.sql) in the Supabase SQL editor. It lets old guest links show the ended-session page without exposing session details, and rejects updates to ended sessions. The earlier duplicate-name migration is still required if it has not been applied. Apply [`supabase/match-results-migration.sql`](supabase/match-results-migration.sql) afterward to let hosts reopen match results for ended sessions from Your Sessions. Guests still see only the ended screen after a session closes.
 
 ## UI components
 

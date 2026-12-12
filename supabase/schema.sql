@@ -12,9 +12,16 @@ declare s rally_sessions; begin
  insert into rally_sessions(id,host_id,state) values ((p_state->>'id')::uuid,auth.uid(),p_state) returning * into s;
  return jsonb_build_object('state',s.state,'version',s.version); end $$;
 create or replace function public.rally_get(p_id uuid) returns jsonb language sql security definer set search_path=public,pg_temp as $$
- select case when coalesce((state->>'live')::boolean,false) then jsonb_build_object('state',state,'version',version,'isHost',host_id=auth.uid()) else jsonb_build_object('ended',true) end from rally_sessions where id=p_id $$;
+ select case when coalesce((state->>'live')::boolean,false) or host_id=auth.uid()
+             then jsonb_build_object('state',state,'version',version,'isHost',coalesce(host_id=auth.uid(),false))
+             else jsonb_build_object('ended',true) end
+ from rally_sessions where id=p_id $$;
 create or replace function public.rally_my_sessions() returns jsonb language sql security definer set search_path=public,pg_temp as $$
- select coalesce(jsonb_agg(jsonb_build_object('state',state,'version',version) order by created_at desc),'[]'::jsonb) from rally_sessions where host_id=auth.uid() and coalesce((state->>'live')::boolean,false) $$;
+ select coalesce(jsonb_agg(jsonb_build_object('state',state,'version',version) order by created_at desc),'[]'::jsonb)
+ from rally_sessions where host_id=auth.uid() and (
+  coalesce((state->>'live')::boolean,false) or
+  case when jsonb_typeof(state->'matchHistory')='array' then jsonb_array_length(state->'matchHistory')>0 else false end
+ ) $$;
 create or replace function public.rally_update(p_id uuid,p_version bigint,p_state jsonb) returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
 declare s rally_sessions; begin
  select * into s from rally_sessions where id=p_id for update;

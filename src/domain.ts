@@ -2,9 +2,11 @@ export type RatingRange = { min: number | null; max: number | null };
 export type Rule = { mode: 'any' | 'same' | 'mixed' | 'new' | 'custom'; min: number; max: number; split: number; ranges?: RatingRange[]; newOnly?: boolean };
 export type Player = { id: string; name: string; rating: number | null; beginner: boolean; status: 'waiting' | 'playing' | 'paused' | 'left'; joined: number; queued: number; games: number; protected: boolean; roster: string | null; pair: string | null; past: string[]; partners: string[]; encounters?: string[]; partnerHistory?: string[] };
 export type Game = { teams: [[string,string],[string,string]]; started: number };
+export type WinningTeam = 0 | 1;
+export type MatchResult = { courtName: string; teams: Game['teams']; winner: WinningTeam | null };
 export type Court = { id: string; name: string; override: Rule | null; rosterMode: 'open' | 'only' | 'plus'; game: Game | null };
 export type CustomGroup = { id:string; players:string[]; previewsAhead:number; teams?:Game['teams'] };
-export type Session = { id: string; name: string; venue: string; live: boolean; clock: number; rule: Rule; players: Player[]; courts: Court[]; lockedGroups?: string[][]; customGroups?: CustomGroup[] };
+export type Session = { id: string; name: string; venue: string; live: boolean; clock: number; rule: Rule; players: Player[]; courts: Court[]; lockedGroups?: string[][]; customGroups?: CustomGroup[]; matchHistory?: MatchResult[] };
 export const defaultRule: Rule = {mode:'any', min:2, max:5, split:3};
 export const newId = () => crypto.randomUUID();
 export function validCustomRule(rule: Rule) {
@@ -205,11 +207,29 @@ export function nameTaken(players:Player[], name:string):boolean {
  const normalized=normalize(name);
  return normalized.length>0 && players.some(p=>p.status!=='left'&&normalize(p.name)===normalized);
 }
-export function finishGame(s:Session,courtId:string):Session {
- const next=structuredClone(s), c=next.courts.find(x=>x.id===courtId); if(!c?.game)return s;
- const teams=c.game.teams, ids=teams.flat();
+export function finishGame(s:Session,courtId:string,winner:WinningTeam|null=null,expected?:Game):Session {
+ const game=s.courts.find(c=>c.id===courtId)?.game;
+ if(!s.live||!game||game.teams.flat().some(id=>!s.players.some(p=>p.id===id&&p.status==='playing')))return s;
+ if(expected&&(game.started!==expected.started||JSON.stringify(game.teams)!==JSON.stringify(expected.teams)))return s;
+ const next=structuredClone(s), c=next.courts.find(x=>x.id===courtId)!;
+ const teams=c.game!.teams, ids=teams.flat();
+ (next.matchHistory??=[]).push({courtName:c.name,teams,winner});
  for(const id of ids){const p=next.players.find(x=>x.id===id);if(!p)continue; const partner=teams.find(t=>t.includes(id))!.find(x=>x!==id)!; const priorEncounters=encounters(p); const priorPartners=partnerHistory(p); p.games++;p.past=ids.filter(x=>x!==id);p.partners=[partner];p.encounters=unique([...priorEncounters,...p.past]);p.partnerHistory=unique([...priorPartners,partner]);p.status='waiting';p.queued=++next.clock;}
  c.game=null;return next;
+}
+export function sessionStandings(s: Session) {
+ const totals = new Map(s.players.map(player=>[player.id,{player,wins:0,losses:0}]));
+ for(const match of s.matchHistory??[]){
+  if(match.winner===null)continue;
+  match.teams.forEach((team,index)=>team.forEach(id=>{
+   const record=totals.get(id);
+   if(record)index===match.winner?record.wins++:record.losses++;
+  }));
+ }
+ return [...totals.values()].filter(r=>r.player.status!=='left'||r.player.games>0||r.wins+r.losses>0).map(r=>{
+  const decided=r.wins+r.losses;
+  return {...r,decided,winRate:decided===0?null:r.wins/decided*100};
+ });
 }
 export function pausePlayer(s:Session,id:string):Session {
  const next=structuredClone(s), p=next.players.find(x=>x.id===id); if(!p||p.status==='left')return s;

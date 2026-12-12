@@ -47,3 +47,19 @@
 /* Keep substitution controls small visually, but easy to tap. */
 .team-player .player-name,.upcoming-player .player-name{min-width:0;overflow-wrap:anywhere}
 .team-player .substitute-trigger,.upcoming-player .substitute-trigger{flex:0 0 32px;width:32px;height:32px;margin-left:auto}
+
+.tabs[data-slot="tabs-list"]{flex-wrap:wrap}
+.results-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;margin:24px 0}
+.results-table-wrap,.results-empty,.match-result{padding:14px 16px}
+.results-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.results-table th,.results-table td{padding:9px 5px;text-align:right;border-bottom:1px solid #ede8e2}
+.results-table tr>*:first-child{text-align:left;overflow-wrap:anywhere}
+.results-table tbody tr:last-child>*{border-bottom:0}
+.match-results{list-style:none;padding:0;margin:0;display:grid;gap:10px}
+.match-result{gap:8px}
+.match-result-meta,.match-result-team{display:flex;justify-content:space-between;gap:10px;overflow-wrap:anywhere}
+.match-result-meta span{color:#69594f}
+.match-result-team b[data-winner=true]{color:#236040}
+.match-result-team b[data-winner=false]{color:#69594f}
+.result-choice{white-space:normal;height:auto;min-height:2.5rem;overflow-wrap:anywhere}
+@media(max-width:750px){.results-layout{grid-template-columns:minmax(0,1fr)}}
