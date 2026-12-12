@@ -1,9 +1,9 @@
-import {useState} from 'react';
-import {Flag} from 'lucide-react';
+import {useId,useState} from 'react';
+import {Flag,X} from 'lucide-react';
 import {Button} from './components/ui/button';
 import {Card} from './components/ui/card';
 import * as Dialog from './components/ui/dialog';
-import {finishGame,sessionStandings,type Court,type Game,type Session,type WinningTeam} from './domain';
+import {finishGame,sessionStandings,type Court,type Game,type MatchResult,type Session,type WinningTeam} from './domain';
 
 export function FinishGameControl({court,session,disabled,mutate}:{
  court:Court;session:Session;disabled:boolean;mutate:(change:(s:Session)=>Session)=>void;
@@ -38,9 +38,53 @@ export function FinishGameControl({court,session,disabled,mutate}:{
  </Dialog.Dialog>;
 }
 
+export type CorrectResult=(index:number,expected:WinningTeam|null,winner:WinningTeam|null)=>Promise<void>;
+
+function EditResultControl({match,number,name,save}:{
+ match:MatchResult;number:number;name:(id:string)=>string;save:CorrectResult;
+}){
+ const group=useId();
+ const [open,setOpen]=useState(false);
+ const [expected,setExpected]=useState<WinningTeam|null>(null);
+ const [winner,setWinner]=useState<WinningTeam|null>(null);
+ const [saving,setSaving]=useState(false);
+ const [error,setError]=useState('');
+ const [updated,setUpdated]=useState(false);
+ const confirm=async()=>{
+  setError('');setSaving(true);
+  try{await save(number-1,expected,winner);setUpdated(true);setOpen(false)}
+  catch(e){setError(e instanceof Error?e.message:'Could not update the result. Please try again.')}
+  finally{setSaving(false)}
+ };
+ return <><Dialog.Dialog open={open} onOpenChange={next=>{
+  if(saving)return;
+  if(next){setExpected(match.winner);setWinner(match.winner);setError('');setUpdated(false);}
+  setOpen(next);
+ }}>
+  <Dialog.DialogTrigger asChild><Button variant="ghost" size="sm" aria-label={`Edit result for Game ${number}`}>Edit result</Button></Dialog.DialogTrigger>
+  <Dialog.DialogContent showCloseButton={false} className="modal result-edit" onEscapeKeyDown={e=>{if(saving)e.preventDefault()}} onPointerDownOutside={e=>{if(saving)e.preventDefault()}}>
+   <div className="modal-header">
+    <Dialog.DialogTitle>Edit result · Game {number}</Dialog.DialogTitle>
+    <Dialog.DialogClose asChild><Button variant="ghost" size="icon" aria-label="Close" disabled={saving}><X size={18}/></Button></Dialog.DialogClose>
+   </div>
+   <Dialog.DialogDescription>This changes win rates, not the lineup, games played, or the queue.</Dialog.DialogDescription>
+   <fieldset className="fields" disabled={saving}>
+    <legend className="sr-only">Correct winner</legend>
+    {match.teams.map((team,i)=><label className="result-edit-option" key={i}>
+     <input type="radio" name={group} checked={winner===i} onChange={()=>setWinner(i===0?0:1)}/>
+     <span>{team.map(name).join(' & ')} won</span>
+    </label>)}
+    <label className="result-edit-option"><input type="radio" name={group} checked={winner===null} onChange={()=>setWinner(null)}/> No result recorded</label>
+   </fieldset>
+   {error&&<p role="alert" className="field-error">{error}</p>}
+   <Button disabled={saving||winner===expected} onClick={confirm}>{saving?'Saving…':'Save correction'}</Button>
+  </Dialog.DialogContent>
+ </Dialog.Dialog>{updated&&<span className="sr-only" role="status">Game {number} result updated.</span>}</>;
+}
+
 const rate=(value:number|null)=>value===null?'—':new Intl.NumberFormat(undefined,{style:'percent',maximumFractionDigits:1}).format(value/100);
 
-export function SessionResults({session}:{session:Session}){
+export function SessionResults({session,correctResult}:{session:Session;correctResult?:CorrectResult}){
  const nameById=new Map(session.players.map(p=>[p.id,p.name]));
  const history=session.matchHistory??[];
  const standings=sessionStandings(session);
@@ -58,7 +102,7 @@ export function SessionResults({session}:{session:Session}){
    {history.length===0?<Card className="results-empty">No games have been logged yet.</Card>:
     <ul className="match-results">{history.map((match,index)=>({match,number:index+1})).reverse().map(({match,number})=>
      <li key={number}><Card className="match-result">
-      <div className="match-result-meta"><b>Game {number}</b><span>{match.courtName}</span></div>
+      <div className="match-result-meta"><b>Game {number}</b><span>{match.courtName}</span>{correctResult&&<EditResultControl match={match} number={number} name={id=>nameById.get(id)??'Unknown player'} save={correctResult}/>}</div>
       {match.teams.map((team,i)=><div className="match-result-team" key={i}>
        <span>{team.map(id=>nameById.get(id)??'Unknown player').join(' & ')}</span>
        {match.winner!==null&&<b data-winner={i===match.winner}>{i===match.winner?'Won':'Lost'}</b>}

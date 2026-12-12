@@ -124,3 +124,6 @@ The host can cancel any queued custom group from the queue or **Set next group**
 - **Results** lists each completed game and its final lineup, including any substitute. Skipped games show **No result recorded**.
 - Player win rate is wins divided by wins plus losses in that session. Skipped results do not enter that calculation. Players with no recorded results show a dash. Games completed before this feature have no reconstructable match records.
 - Joined players can view Results while the session is live. After it ends, the host can reopen results from **Your Sessions** on the original browser. Guest links show the ended screen as before.
+
+- The player status card distinguishes **On court**, **Up next (estimated)**, **Reserved for a custom group**, **Waiting**, and **Paused**. The waiting-list number is descriptive, not a promise of exact play order. The host dashboard explains that the host tab is needed for automatic assignments.
+- Hosts can choose **Edit result** in match history, even after ending the session. Pick the correct winner or clear the result. Only the selected match’s winner field and the resulting win/loss tallies change; no queue movement, lineup edits, or additional games are recorded.
