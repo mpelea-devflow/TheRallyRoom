@@ -63,3 +63,15 @@
 .match-result-team b[data-winner=false]{color:#69594f}
 .result-choice{white-space:normal;height:auto;min-height:2.5rem;overflow-wrap:anywhere}
 @media(max-width:750px){.results-layout{grid-template-columns:minmax(0,1fr)}}
+
+.guest-banner small{display:block;margin-bottom:3px;color:#69594f}
+.guest-banner [role=status] b{display:block}
+.host-tab-tip{margin:0 0 16px}
+.match-result-meta{align-items:center}
+.match-result-meta span{margin-left:auto}
+.match-result-meta button{white-space:nowrap}
+.result-edit .modal-header{gap:10px;margin-bottom:0}
+.result-edit .fields{margin-top:8px}
+.result-edit .fields .result-edit-option{display:flex;align-items:center;gap:10px;padding:10px 12px;font-size:14px;border:1px solid #e5dcd3;border-radius:10px;overflow-wrap:anywhere}
+.result-edit-option input{flex:none;width:16px;height:16px;min-height:0;margin:0;padding:0;accent-color:#936e55}
+.result-edit-option input:focus-visible{outline:2px solid #987057;outline-offset:2px}
