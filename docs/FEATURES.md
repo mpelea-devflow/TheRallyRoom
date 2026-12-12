@@ -125,5 +125,13 @@ The host can cancel any queued custom group from the queue or **Set next group**
 - Player win rate is wins divided by wins plus losses in that session. Skipped results do not enter that calculation. Players with no recorded results show a dash. Games completed before this feature have no reconstructable match records.
 - Joined players can view Results while the session is live. After it ends, the host can reopen results from **Your Sessions** on the original browser. Guest links show the ended screen as before.
 
-- The player status card distinguishes **On court**, **Up next (estimated)**, **Reserved for a custom group**, **Waiting**, and **Paused**. The waiting-list number is descriptive, not a promise of exact play order. The host dashboard explains that the host tab is needed for automatic assignments.
+- The player status card distinguishes **On court**, **Up next**, **Reserved for a custom group**, **Waiting**, and **Paused**. The waiting-list number is descriptive, not a promise of exact play order. The host dashboard explains that the host tab is needed for automatic assignments.
 - Hosts can choose **Edit result** in match history, even after ending the session. Pick the correct winner or clear the result. Only the selected match’s winner field and the resulting win/loss tallies change; no queue movement, lineup edits, or additional games are recorded.
+
+
+## Ordered upcoming groups
+
+- The first two upcoming lineups are held. Earlier groups keep their place through new check-ins and across host refreshes. A starts first if any open court can take it. If A cannot use an open court, B can take a compatible court and A stays first for its next compatible opening.
+- When A loses an available player, it first tries eligible players in B, then the normal waiting list. A custom reservation is never used as a source of automatic replacements. B backfills from the waiting list and retains any remaining open spots. Fixed pairs, locked groups, and court eligibility still apply.
+- If a player resumes after their spot was filled, the existing resume priority applies; the updated lineup stays locked. A group without enough eligible members remains visible and other players are not double-booked.
+- An explicit host replacement still works on an upcoming card. Ordinary waiting-list positions are descriptive, and displayed court preferences are not guaranteed.

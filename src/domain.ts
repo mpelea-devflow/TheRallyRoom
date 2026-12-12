@@ -6,7 +6,8 @@ export type WinningTeam = 0 | 1;
 export type MatchResult = { courtName: string; teams: Game['teams']; winner: WinningTeam | null };
 export type Court = { id: string; name: string; override: Rule | null; rosterMode: 'open' | 'only' | 'plus'; game: Game | null };
 export type CustomGroup = { id:string; players:string[]; previewsAhead:number; teams?:Game['teams'] };
-export type Session = { id: string; name: string; venue: string; live: boolean; clock: number; rule: Rule; players: Player[]; courts: Court[]; lockedGroups?: string[][]; customGroups?: CustomGroup[]; matchHistory?: MatchResult[] };
+export type RotationGroup = {courtId:string; teams:Game['teams']; customId?:string};
+export type Session = { id: string; name: string; venue: string; live: boolean; clock: number; rule: Rule; players: Player[]; courts: Court[]; lockedGroups?: string[][]; customGroups?: CustomGroup[]; matchHistory?: MatchResult[]; rotation?: RotationGroup[] };
 export const defaultRule: Rule = {mode:'any', min:2, max:5, split:3};
 export const newId = () => crypto.randomUUID();
 export function validCustomRule(rule: Rule) {
@@ -106,16 +107,23 @@ export function courtPreviews(s:Session): Record<string, Game['teams'] | null> {
  return previews;
 }
 export function startGame(s:Session,courtId:string,expected?:Game['teams']):Session {
- const next=structuredClone(s), c=next.courts.find(x=>x.id===courtId); if(!c||c.game||!next.live)return s;
- const previews=courtPreviews(next), teams=previews[courtId]; if(!teams || (expected && JSON.stringify(teams)!==JSON.stringify(expected)))return s;
+ const c=s.courts.find(x=>x.id===courtId);if(!c||c.game||!s.live)return s;
+ const previews=courtPreviews(s), teams=previews[courtId];if(!teams||(expected&&JSON.stringify(teams)!==JSON.stringify(expected)))return s;
  const reservedEarlier=new Set<string>();
- for (const court of next.courts) { if(court.id===courtId)break; previews[court.id]?.flat().forEach(id=>reservedEarlier.add(id)); }
- const isCustom=next.customGroups?.[0]?.previewsAhead===0&&next.customGroups[0].players.every(id=>teams.flat().includes(id));
- const ids=teams.flat(); const customReserved=customReservations(next); const pool=next.players.filter(p=>!reservedEarlier.has(p.id)&&!customReserved.has(p.id)&&eligible(p,c,c.override??next.rule)).sort((a,b)=>a.queued-b.queued).slice(0,8);
+ for(const court of s.courts){if(court.id===courtId)break;previews[court.id]?.flat().forEach(id=>reservedEarlier.add(id));}
+ const group=s.customGroups?.[0];
+ const customId=group?.previewsAhead===0&&group.players.every(id=>teams.flat().includes(id))?group.id:undefined;
+ return commitGame(s,courtId,teams,reservedEarlier,customId);
+}
+function commitGame(s:Session,courtId:string,teams:Game['teams'],reservedEarlier:ReadonlySet<string>,customId?:string):Session {
+ const next=structuredClone(s), c=next.courts.find(x=>x.id===courtId)!;
+ const ids=teams.flat(), customReserved=customReservations(next);
+ const pool=next.players.filter(p=>!reservedEarlier.has(p.id)&&!customReserved.has(p.id)&&eligible(p,c,c.override??next.rule)).sort((a,b)=>a.queued-b.queued).slice(0,8);
  const last=Math.max(...ids.map(id=>pool.findIndex(p=>p.id===id)));
- ids.forEach(id=>{const player=next.players.find(p=>p.id===id);if(player){player.status='playing';player.protected=false;}});
+ ids.forEach(id=>{const player=next.players.find(p=>p.id===id)!;player.status='playing';player.protected=false;});
  pool.forEach((p,i)=>{if(!ids.includes(p.id)&&i<last)p.protected=true;});
- if(isCustom) next.customGroups=next.customGroups!.slice(1); else if(next.customGroups?.length) next.customGroups=next.customGroups.map(g=>({...g,previewsAhead:Math.max(0,g.previewsAhead-1)}));
+ if(customId)next.customGroups=next.customGroups?.filter(g=>g.id!==customId);
+ else if(next.customGroups?.length)next.customGroups=next.customGroups.map(g=>({...g,previewsAhead:Math.max(0,g.previewsAhead-1)}));
  c.game={teams,started:Date.now()};return next;
 }
 // Yield in queue order so an earlier compatible replacement wins without building every lineup.
@@ -129,10 +137,10 @@ function* queuedChoices(players:Player[], count:number, start=0):Generator<Playe
 function refillPausedCustomGroups(s:Session):Session {
  let next=s;
  for(const group of s.customGroups??[]){
-  if(group.teams)continue;
+  if(group.teams||s.rotation?.some(p=>p.customId===group.id))continue;
   const members=group.players.map(id=>next.players.find(p=>p.id===id));
-  if(members.some(p=>!p||(p.status!=='waiting'&&p.status!=='paused')))continue;
-  const paused=members.filter(p=>p?.status==='paused');
+  if(members.some(p=>!p||p.status==='playing'))continue;
+  const paused=members.filter(p=>p?.status==='paused'||p?.status==='left');
   if(!paused.length)continue;
   // A pause is not a request to undo a locked pair or a locked group.
   if(paused.some(p=>p?.pair||(next.lockedGroups??[]).some(locked=>locked.includes(p!.id))))continue;
@@ -148,7 +156,7 @@ function refillPausedCustomGroups(s:Session):Session {
    if((next.lockedGroups??[]).some(locked=>locked.some(id=>ids.has(id))&&!locked.every(id=>ids.has(id))))continue;
    if(!courts.some(c=>lineup.every(p=>eligible(p,c,c.override??next.rule))&&validTeams(lineup,c.override??next.rule).length))continue;
    let index=0;
-   const players=members.map(p=>p?.status==='paused'?replacements[index++].id:p!.id);
+   const players=members.map(p=>p?.status!=='waiting'?replacements[index++].id:p.id);
    next={...next,customGroups:next.customGroups!.map(g=>g.id===group.id?{...g,players}:g)};
    break;
   }
@@ -158,6 +166,7 @@ function refillPausedCustomGroups(s:Session):Session {
 
 export function startAvailableGames(s:Session):Session {
  if(!s.live)return s;
+ if(s.rotation)return startLockedRotation(s);
  // Edited previews are reservations, not blockers if later changes invalidate them.
  const valid=s.customGroups?.filter(g=>!g.teams||s.courts.some(c=>exactTeamsAllowed(s,c,g.teams!)));
  let next=refillPausedCustomGroups(valid&&valid.length!==s.customGroups?.length?{...s,customGroups:valid}:s);
@@ -178,9 +187,10 @@ export function unlockGroup(s:Session,ids:string[]):Session {
  const remaining=groups.filter(group=>!(group.length===ids.length&&group.every(id=>ids.includes(id))));
  return remaining.length===groups.length?s:{...s,lockedGroups:remaining};
 }
-export type UpcomingGroup = {courtId:string;teams:Game['teams']};
+export type UpcomingGroup = RotationGroup;
 export function upcomingGroups(s:Session, limit=2):UpcomingGroup[] {
  if(!s.live || limit<=0)return [];
+ if(s.rotation)return s.rotation.slice(0,limit);
  let simulation=s;
  const results:UpcomingGroup[]=[];
  while(results.length<limit){
@@ -202,6 +212,122 @@ export function upcomingGroups(s:Session, limit=2):UpcomingGroup[] {
  }
  return results;
 }
+// Rotation is persisted with session state. A preview's court is a preference, not a constraint.
+export function rotationUnavailable(s:Session,id:string):boolean {
+ return !s.players.some(p=>p.id===id&&p.status==='waiting');
+}
+const byQueue=(a:Player,b:Player)=>a.queued-b.queued;
+function rotationCourts(s:Session,teams:Game['teams']):Court[] {
+ return s.courts.filter(c=>exactTeamsAllowed(s,c,teams));
+}
+export function rotationGroupStatus(s:Session,group:RotationGroup):'vacancy'|'court'|'ready' {
+ if(group.teams.flat().some(id=>rotationUnavailable(s,id)))return 'vacancy';
+ return rotationCourts(s,group.teams).length?'ready':'court';
+}
+function reservationCanLend(s:Session,lender:RotationGroup,ids:string[]):boolean {
+ if(lender.customId)return false;
+ const players=lender.teams.flat();
+ const constraints=[...(s.lockedGroups??[]),...s.players.filter(p=>p.pair).map(p=>[p.id,p.pair!])];
+ return constraints.every(g=>!g.some(id=>ids.includes(id))||g.every(id=>!players.includes(id)||ids.includes(id)));
+}
+function reconcileRotation(s:Session):Session {
+ // Canceled custom reservations must not linger in the rotation.
+ let next=s;
+ const plans=(s.rotation??[]).filter(plan=>!plan.customId||s.customGroups?.some(g=>g.id===plan.customId));
+ if(plans.length!==s.rotation!.length)next={...s,rotation:plans};
+ for(let i=0;i<plans.length;i++){
+  const plan=plans[i], missing=plan.teams.flat().filter(id=>rotationUnavailable(next,id));
+  if(!missing.length){
+   const courts=rotationCourts(next,plan.teams);
+   if(courts.length&&!courts.some(c=>c.id===plan.courtId)){
+    const revised={...plan,courtId:courts[0].id};plans[i]=revised;
+    next={...next,rotation:plans.slice()};
+   }
+   continue;
+  }
+  const lender=plans[i+1];
+  const locked=(next.lockedGroups??[]).some(g=>g.some(id=>missing.includes(id))) ||
+   next.players.some(p=>p.pair&&missing.includes(p.id));
+  if(locked)continue;
+  const reserved=new Set(plans.flatMap(p=>p.teams.flat()));
+  const customReserved=customReservations(next);
+  const waiting=next.players.filter(p=>p.status==='waiting').sort(byQueue);
+  const donors=lender&&!lender.customId?waiting.filter(p=>lender.teams.flat().includes(p.id)&&!customReserved.has(p.id)):[];
+  const ordinary=waiting.filter(p=>!reserved.has(p.id)&&!customReserved.has(p.id));
+  let found=false;
+  // Prefer taking as many compatible players as possible from B, then fill from the waiting list.
+  for(let count=Math.min(donors.length,missing.length);count>=0&&!found;count--){
+   for(const borrowed of queuedChoices(donors,count)){
+    if(lender&&!reservationCanLend(next,lender,borrowed.map(p=>p.id))&&borrowed.length)continue;
+    for(const extras of queuedChoices(ordinary,missing.length-count)){
+     const replacements=[...borrowed,...extras].map(p=>p.id);
+     let at=0;
+     const teams=plan.teams.map(t=>t.map(id=>rotationUnavailable(next,id)?replacements[at++]:id)) as Game['teams'];
+     const courts=rotationCourts(next,teams);
+     if(!courts.length)continue;
+     const revised={...plan,teams,courtId:courts.find(c=>c.id===plan.courtId)?.id??courts[0].id};
+     // A borrowed player leaves a vacancy in B, never a duplicate assignment.
+     plans[i]=revised;
+     if(lender&&borrowed.length){
+      const taken=new Set(borrowed.map(p=>p.id));
+      const remaining={...lender,teams:lender.teams.map(t=>t.map(id=>taken.has(id)?'':id)) as Game['teams']};
+      plans[i+1]=remaining;
+     }
+     next={...next,rotation:plans.slice()};
+     if(plan.customId)next.customGroups=next.customGroups?.map(g=>g.id===plan.customId?{...g,players:teams.flat(),...(g.teams?{teams}:{})}:g);
+     found=true;break;
+    }
+    if(found)break;
+   }
+  }
+ }
+ return next;
+}
+function planNext(s:Session):RotationGroup|undefined {
+ const plans=s.rotation??[];
+ const excluded=new Set(plans.flatMap(p=>p.teams.flat()));
+ const plannedCustom=new Set(plans.map(p=>p.customId));
+ const normalAhead=plans.filter(p=>!p.customId).length;
+ const projected={...s,customGroups:s.customGroups?.filter(g=>!plannedCustom.has(g.id)).map(g=>({...g,previewsAhead:Math.max(0,g.previewsAhead-normalAhead)}))};
+ const courts=[...s.courts].sort((a,b)=>Number(!!a.game)-Number(!!b.game));
+ // A due custom group takes precedence when a compatible court can take it.
+ for(const c of courts){
+  const teams=readyCustom(projected,c,excluded);
+  if(teams)return {courtId:c.id,teams,customId:projected.customGroups![0].id};
+ }
+ for(const c of courts){
+  const teams=lineup(projected,c,excluded);
+  if(teams)return {courtId:c.id,teams};
+ }
+}
+function startLockedRotation(s:Session):Session {
+ let next=s;
+ // Older manual preview edits may carry a reservation from before ordered rotation.
+ const valid=s.customGroups?.filter(g=>!g.teams||s.rotation?.some(p=>p.customId===g.id)||s.courts.some(c=>exactTeamsAllowed(s,c,g.teams!)));
+ if(valid&&valid.length!==s.customGroups?.length)next={...s,customGroups:valid};
+ next=reconcileRotation(refillPausedCustomGroups(next));
+ while(true){
+  while(next.rotation!.length<2){
+   const p=planNext(next);if(!p)break;
+   next={...next,rotation:[...next.rotation!,p]};
+  }
+  // A takes the first compatible free court. B may go only if A has none.
+  let selected=-1, chosen:Court|undefined;
+  for(let i=0;i<next.rotation!.length;i++){
+   const free=rotationCourts(next,next.rotation![i].teams).filter(c=>!c.game);
+   const following=next.rotation![i+1];
+   const followingCourts=following?rotationCourts(next,following.teams).filter(c=>!c.game):[];
+   chosen=free.find(c=>followingCourts.some(other=>other.id!==c.id))??free[0];
+   if(chosen){selected=i;break;}
+  }
+  if(selected<0||!chosen)return next;
+  const plan=next.rotation![selected];
+  const excluded=new Set(next.rotation!.slice(0,selected).flatMap(p=>p.teams.flat()));
+  next=commitGame(next,chosen.id,plan.teams,excluded,plan.customId);
+  next.rotation!.splice(selected,1);
+ }
+}
+
 export function nameTaken(players:Player[], name:string):boolean {
  const normalize=(value:string)=>value.trim().replace(/\s+/g,' ').toLowerCase();
  const normalized=normalize(name);
@@ -265,7 +391,7 @@ export type SubstituteTarget =
 
 function substitutionLineup(s:Session,target:SubstituteTarget){
  if(!s.live)return;
- const court=s.courts.find(c=>c.id===target.courtId);
+ const court=s.courts.find(c=>c.id===target.courtId)??(target.kind==='upcoming'&&s.rotation?s.courts[0]:undefined);
  if(!court)return;
  const previews=target.kind==='upcoming'?upcomingGroups(s):[];
  const shown=target.kind==='upcoming'?previews[target.index]:undefined;
@@ -280,8 +406,11 @@ export function substituteCandidates(s:Session,target:SubstituteTarget):Player[]
  const held=customReservations(s);
  const unavailable=new Set([...teams.flat(),...held]);
  if(target.kind==='upcoming')previews.slice(0,target.index).forEach(g=>g.teams.flat().forEach(id=>unavailable.add(id)));
- return s.players.filter(p=>!unavailable.has(p.id)&&eligible(p,court,court.override??s.rule)&&
-   exactTeamsAllowed(s,court,swapSlot(teams,target.oldId,p.id),target.kind==='active')).sort((a,b)=>a.queued-b.queued);
+ return s.players.filter(p=>!unavailable.has(p.id)&&p.status==='waiting'&&
+   (target.kind==='upcoming'&&s.rotation
+    ?rotationCourts(s,swapSlot(teams,target.oldId,p.id)).length>0 &&
+      (!s.rotation[target.index+1]?.teams.flat().includes(p.id)||reservationCanLend(s,s.rotation[target.index+1],[p.id]))
+    :eligible(p,court,court.override??s.rule)&&exactTeamsAllowed(s,court,swapSlot(teams,target.oldId,p.id),target.kind==='active'))).sort(byQueue);
 }
 export function substitutePlayer(s:Session,target:SubstituteTarget,replacementId?:string):Session {
  const lineup=substitutionLineup(s,target);
@@ -292,6 +421,15 @@ export function substitutePlayer(s:Session,target:SubstituteTarget,replacementId
  if(target.kind==='active')return replacePlayer(pausePlayer(s,target.oldId),target.courtId,target.oldId,replacement.id);
  const next=structuredClone(s), outgoing=next.players.find(p=>p.id===target.oldId)!;
  outgoing.queued=++next.clock;outgoing.protected=false;
+ if(next.rotation){
+  const plan=next.rotation[target.index];
+  const revised=swapSlot(teams,target.oldId,replacement.id);
+  next.rotation[target.index]={...plan,teams:revised};
+  const lender=next.rotation[target.index+1];
+  if(lender?.teams.flat().includes(replacement.id))next.rotation[target.index+1]={...lender,teams:swapSlot(lender.teams,replacement.id,'')};
+  if(plan.customId)next.customGroups=next.customGroups?.map(g=>g.id===plan.customId?{...g,players:revised.flat(),...(g.teams?{teams:revised}:{})}:g);
+  return next;
+ }
  const prefix=previews.slice(0,target.index+1);
  const groups=prefix.map((g,i)=>{
    const lineup=i===target.index?swapSlot(g.teams,target.oldId,replacement.id):g.teams;
