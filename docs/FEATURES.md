@@ -116,3 +116,11 @@ The custom group is queued after those two previews. Its members are removed fro
 After its game finishes, the group reservation clears and its players return to normal queue behavior.
 
 The host can cancel any queued custom group from the queue or **Set next group** panel. Cancellation removes the reservation only: it preserves each player’s queue position, game count, court assignment, and pair lock, then recalculates later estimates. Active locked groups appear in the Players tab and can be unlocked there; pairs can be unlocked from either player’s management menu.
+
+
+## Match history and win rates
+
+- On **Finish game**, the host selects the winning team or chooses **Skip result**. The court rotates either way.
+- **Results** lists each completed game and its final lineup, including any substitute. Skipped games show **No result recorded**.
+- Player win rate is wins divided by wins plus losses in that session. Skipped results do not enter that calculation. Players with no recorded results show a dash. Games completed before this feature have no reconstructable match records.
+- Joined players can view Results while the session is live. After it ends, the host can reopen results from **Your Sessions** on the original browser. Guest links show the ended screen as before.
